@@ -236,6 +236,12 @@ std::string one_line_summary(const std::string& text, size_t max_bytes = 96) {
 class DictionaryDB {
 public:
     explicit DictionaryDB(const std::string& path) {
+        if (!fs::exists(path)) {
+            throw std::runtime_error(
+                "未找到词库 " + path +
+                "\n提示: 请先运行 make install-db（或 ./scripts/install_db.sh）一键下载安装词库，"
+                "或通过 --db / ECDICT_DB 指定已有 stardict.db 路径。");
+        }
         int rc = sqlite3_open_v2(path.c_str(), &db_, SQLITE_OPEN_READONLY, nullptr);
         if (rc != SQLITE_OK) {
             std::string err = db_ ? sqlite3_errmsg(db_) : "out of memory";
