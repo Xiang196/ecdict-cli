@@ -1,8 +1,12 @@
+#include <cstdio>
+#include <readline/history.h>
+#include <readline/readline.h>
 #include <sqlite3.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
+#include <clocale>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -928,18 +932,72 @@ int main(int argc, char* argv[]) {
 
         // Interactive REPL mode
         if (cfg.words.empty() || cfg.interactive) {
+            std::setlocale(LC_ALL, "");
+            rl_inhibit_completion = 1;
+            using_history();
+            stifle_history(500);
+            std::string hist_path = default_data_file("ECDICT_HISTORY", "history");
+            if (!hist_path.empty()) {
+                read_history(hist_path.c_str());
+            }
+
+            auto make_prompt = [&]() {
+                std::string label = cfg.search_mode ? "dict[前缀]> " : "dict> ";
+                if (!st.enabled) return label;
+                return std::string("\001") + st.green() + "\002" + label + "\001" + st.reset() + "\002";
+            };
+            auto print_repl_help = [&]() {
+                std::cout << st.bold_cyan() << "交互模式命令:" << st.reset() << "\n"
+                          << "  " << st.yellow() << "/s [前缀]" << st.reset() << "  单次前缀搜索；不带参数则切换前缀搜索模式\n"
+                          << "  " << st.yellow() << "/n" << st.reset()         << "         返回普通查词模式\n"
+                          << "  " << st.yellow() << "/b, /e" << st.reset()     << "     切换简洁 / 详版模式\n"
+                          << "  " << st.yellow() << "/a" << st.reset()         << "         切换全部展开\n"
+                          << "  " << st.yellow() << "/h" << st.reset()         << "         显示本帮助\n"
+                          << "  " << st.yellow() << "q" << st.reset()          << "          退出交互模式\n";
+            };
+            const bool use_readline = (isatty(STDIN_FILENO) == 1);
+
             std::cout << st.bold_cyan() << "ECDICT + Kaikki 交互查词" << st.reset()
-                      << st.dim() << " (回车查询，/s <前缀> 搜索，/b 切换简洁模式，/a 切换全部展开，q 退出)" << st.reset() << "\n";
+                      << st.dim() << " (回车查询，↑/↓ 历史；/s 前缀，/b 简洁，/a 全展开，/h 帮助，q 退出)" << st.reset() << "\n";
             std::string line;
             while (true) {
-                std::cout << st.green() << "dict> " << st.reset() << std::flush;
-                if (!std::getline(std::cin, line)) {
-                    std::cout << "\n";
-                    break;
+                if (use_readline) {
+                    std::string prompt = make_prompt();
+                    char* raw = readline(prompt.c_str());
+                    if (!raw) {
+                        std::cout << "\n";
+                        break;
+                    }
+                    line = raw;
+                    std::free(raw);
+                } else {
+                    std::string label = cfg.search_mode ? "dict[前缀]> " : "dict> ";
+                    std::cout << st.green() << label << st.reset() << std::flush;
+                    if (!std::getline(std::cin, line)) {
+                        std::cout << "\n";
+                        break;
+                    }
                 }
                 line = trim(line);
                 if (line.empty()) continue;
-                if (line == "q" || line == ":q" || line == "quit" || line == "exit") break;
+                if (line == "q" || line == ":q" || line == "/q" || line == "quit" || line == "exit") break;
+
+                if (use_readline) {
+                    HIST_ENTRY* last = history_get(history_length);
+                    if (!last || line != last->line) {
+                        add_history(line.c_str());
+                    }
+                }
+
+                if (line == "/h" || line == "/help" || line == "/?") {
+                    print_repl_help();
+                    continue;
+                }
+                if (line == "/n") {
+                    cfg.search_mode = false;
+                    std::cout << st.dim() << "已切换到: 普通查词模式" << st.reset() << "\n";
+                    continue;
+                }
                 if (line == "/b" || line == "/e") {
                     cfg.show_en = !cfg.show_en;
                     if (!cfg.show_en) cfg.show_all = false;
@@ -952,6 +1010,13 @@ int main(int argc, char* argv[]) {
                     std::cout << st.dim() << "全部展开: " << (cfg.show_all ? "开" : "关") << st.reset() << "\n";
                     continue;
                 }
+                if (line == "/s") {
+                    cfg.search_mode = !cfg.search_mode;
+                    std::cout << st.dim() << "当前模式: "
+                              << (cfg.search_mode ? "前缀搜索 (也可直接 /s <前缀>，再敲 /s 或 /n 返回)" : "普通查词")
+                              << st.reset() << "\n";
+                    continue;
+                }
                 if (line.rfind("/s ", 0) == 0) {
                     Config scfg = cfg;
                     scfg.search_mode = true;
@@ -959,8 +1024,17 @@ int main(int argc, char* argv[]) {
                     std::cout << "\n";
                     continue;
                 }
+                if (!line.empty() && line[0] == '/') {
+                    std::cout << st.yellow() << "未知命令: " << line << " (输入 /h 查看帮助)" << st.reset() << "\n";
+                    continue;
+                }
                 lookup_and_print(db, kaikki, line, cfg, st);
                 std::cout << "\n";
+            }
+            if (use_readline && !hist_path.empty()) {
+                std::error_code ec;
+                fs::create_directories(fs::path(hist_path).parent_path(), ec);
+                write_history(hist_path.c_str());
             }
             return 0;
         }

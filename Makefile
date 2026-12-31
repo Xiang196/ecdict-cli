@@ -1,6 +1,6 @@
 CXX      := g++
 CXXFLAGS := -std=c++20 -O3 -Wall -Wextra -Wpedantic
-LDFLAGS  := -lsqlite3
+LDFLAGS  := -lsqlite3 -lreadline
 
 PREFIX   := $(HOME)/.local
 BINDIR   := $(PREFIX)/bin
